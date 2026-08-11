@@ -126,7 +126,9 @@ def decode(path: str, fps: float, width: int = 960, start: float = 0.0,
                           capture_output=True, text=True, errors="replace").stderr
     m = re.search(r",\s(\d{2,5})x(\d{2,5})[\s,]", info)
     if not m:
-        raise RuntimeError(f"could not read dimensions of {os.path.basename(path)}")
+        raise RuntimeError(
+            f"could not read dimensions of {path!r} from cwd {os.getcwd()!r}; "
+            f"exists={os.path.exists(path)}. ffmpeg said: {info.strip()[-300:]}")
     sw, sh = int(m.group(1)), int(m.group(2))
     height = max(2, int(round(width * sh / sw)) // 2 * 2)
 
@@ -268,7 +270,7 @@ def job_sam_track(req: dict) -> dict:
     import numpy as np
     path = req["video"]
     if not os.path.exists(path):
-        raise FileNotFoundError(path)
+        raise FileNotFoundError(f"{path} (worker cwd is {os.getcwd()})")
     prompts = req.get("prompts") or ["soccer player", "soccer ball"]
     fps = float(req.get("fps", 12.5))
     width = int(req.get("width", 960))
@@ -329,7 +331,7 @@ def load_pose(model: str = "rtmpose-x"):
     est = RTMPose(onnx_model=url, model_input_size=size,
                   backend="onnxruntime", device="cuda")
     log("pose ready")
-    return {"est": est, "model": model}
+    return {"est": est, "model": model, "id": model}
 
 
 def job_pose(req: dict) -> dict:

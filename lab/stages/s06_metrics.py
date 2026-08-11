@@ -252,6 +252,13 @@ def _person(mid: str, person: dict, tracks: dict, pitch: dict, world: dict,
     _biomech(M, out, person, pose)
 
     out["bands"] = {k: schema.band(k, v["v"]) for k, v in M.items() if v.get("v") is not None}
+    rejected = [k for k, v in M.items() if "rejected" in v]
+    if rejected:
+        out["rejected"] = {k: M[k]["rejected"] for k in rejected}
+        out["notes"].append(
+            f"{len(rejected)} value(s) were outside human limits and were withheld "
+            f"({', '.join(rejected[:6])}). That is a calibration symptom, not a "
+            f"player one: mark four pitch landmarks for this camera and re-run.")
     return out
 
 

@@ -197,7 +197,7 @@ async function showPlayer(pid) {
   head.innerHTML = [
     p.position, p.age ? p.age + ' years' : null, p.height_cm ? p.height_cm + ' cm' : null,
     p.mass_kg ? p.mass_kg + ' kg' : null,
-    `${p.observed_minutes.toFixed(0)} observed minutes across ${p.matches.length} match(es)`,
+    `${p.observed_minutes.toFixed(1)} observed minutes across ${p.matches.length} match(es)`,
     `confidence ${p.confidence.level}: ${p.confidence.why}`
   ].filter(Boolean).join(' · ');
   root.append(head);

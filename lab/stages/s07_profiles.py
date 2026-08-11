@@ -167,8 +167,8 @@ def _confidence(minutes: float, matches: int) -> dict:
     if minutes >= 270 and matches >= 3:
         level, why = "high", "three or more matches and over 270 observed minutes"
     elif minutes >= 90:
-        level, why = "medium", f"{minutes:.0f} observed minutes across {matches} match(es)"
+        level, why = "medium", f"{minutes:.1f} observed minutes across {matches} match(es)"
     else:
-        level, why = "low", (f"only {minutes:.0f} observed minutes; ceilings are "
+        level, why = "low", (f"only {minutes:.1f} observed minutes; ceilings are "
                              "almost certainly under-reported")
     return {"level": level, "why": why, "minutes": round(minutes, 1), "matches": matches}

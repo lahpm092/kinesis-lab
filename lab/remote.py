@@ -131,15 +131,16 @@ def push_file(local: Path, name: str | None = None) -> str:
     """
     name = name or local.name
     wd = CFG.remote.workdir
-    dest = f"{wd}/in/{name}"
+    scp_dest = f"{wd}/in/{name}"          # relative to the SSH landing directory
+    worker_path = f"in/{name}"            # relative to the worker's cwd, which is wd
     size = local.stat().st_size
     probe = _ssh(f'powershell -NoProfile -Command "(Get-Item -LiteralPath '
-                 f"'{dest}' -ErrorAction SilentlyContinue).Length\"", timeout=40)
+                 f"'{scp_dest}' -ErrorAction SilentlyContinue).Length\"", timeout=40)
     if probe.stdout.strip().isdigit() and int(probe.stdout.strip()) == size:
-        return dest
+        return worker_path
     _mkdir(f"{wd}\\in")
-    _scp([local], dest, timeout=7200)
-    return dest
+    _scp([local], scp_dest, timeout=7200)
+    return worker_path
 
 
 def serve_command() -> str:
@@ -174,6 +175,18 @@ def _request(path: str, payload: dict | None = None, timeout: float = 60.0) -> d
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        # The worker answered, and its body says what actually broke. Reporting
+        # this as "no worker" would send an operator to restart a process that
+        # is running perfectly well.
+        try:
+            detail = json.loads(exc.read().decode())
+        except Exception:
+            detail = {}
+        msg = detail.get("error") or f"HTTP {exc.code}"
+        trace = detail.get("trace")
+        raise RemoteError(f"worker failed on {path}: {msg}"
+                          + (f"\n{trace}" if trace else "")) from exc
     except urllib.error.URLError as exc:
         raise RemoteUnavailable(
             f"no worker on {BASE} ({exc.reason}). Start one with `klab gpu serve`."

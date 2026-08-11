@@ -11,12 +11,22 @@ and pip.
 
 ---
 
-## Video-language model: Qwen3-VL-30B-A3B-Instruct
+## Video-language model: Qwen3-VL (8B by default, 30B-A3B for hard reading)
 
 Used for two jobs: the relevance filter that finds live play in a broadcast, and
 reading kit, squad number and face on a player crop.
 
-**Why this one.**
+**The default is the 8B.** It is what this box has been proven on: 17 s to load
+at 4-bit, about 6 GB resident, and **2.8 s per 8-second window** on the relevance
+filter, which labelled every window of both test matches correctly — including a
+night panorama under floodlights. A seven-way label on a four-frame contact sheet
+does not need a frontier model. See `docs/RESULTS.md`.
+
+**Set `KLAB_VLM=Qwen/Qwen3-VL-30B-A3B-Instruct` for the harder job**: reading a
+20-pixel squad number off a broadcast crop, where capacity earns its keep.
+
+**Why the Qwen3-VL family, and why the 30B is the MoE rather than a dense
+model.**
 
 - It is a sparse mixture of experts: about 30B total parameters, about 3B
   active per token. That ratio is the whole argument. The relevance filter makes

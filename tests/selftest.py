@@ -215,6 +215,26 @@ def test_schema():
     check("value carries its unit", v["u"], "m/s")
     check("value carries its provenance", v["p"], "measured")
 
+    # A broken calibration must not be laundered into a measurement.
+    impossible = schema.value("a_peak", 31.09)
+    check("an impossible acceleration is withheld", impossible["v"], None)
+    truth("and the raw value is kept for diagnosis",
+          impossible.get("rejected") == 31.09)
+    truth("and the reason names the calibration",
+          "calibration" in impossible.get("n", ""))
+    check("a possible acceleration survives", schema.value("a_peak", 5.4)["v"], 5.4)
+    check("an impossible braking rate is withheld", schema.value("d_peak", -25.5)["v"], None)
+    check("a real braking rate survives", schema.value("d_peak", -5.5)["v"], -5.5)
+    truth("every metric with a reference also has limits",
+          all(m.limits for m in schema.CATALOGUE.values() if m.reference),
+          str([m.key for m in schema.CATALOGUE.values() if m.reference and not m.limits]))
+    truth("no limit excludes its own reference range",
+          all(min(m.limits) <= min(m.reference) and max(m.reference) <= max(m.limits)
+              for m in schema.CATALOGUE.values() if m.reference and m.limits),
+          str([m.key for m in schema.CATALOGUE.values()
+               if m.reference and m.limits
+               and not (min(m.limits) <= min(m.reference) <= max(m.reference) <= max(m.limits))]))
+
 
 def _profile(**over):
     metrics = {}

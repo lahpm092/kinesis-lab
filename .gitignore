@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+# Footage, derived media and every artifact the pipeline writes.
+data/videos/
+work/
+store/matches/
+store/media/
+store/players/
+store/*.json

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KINESIS Performance Lab</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <span class="brand">KINESIS<b>LAB</b></span>
+  <nav id="nav">
+    <button data-view="matches" class="on">Matches</button>
+    <button data-view="players">Players</button>
+    <button data-view="training">Training</button>
+    <button data-view="finance">Finance</button>
+  </nav>
+  <span id="status"></span>
+</header>
+
+<main>
+  <section id="view-matches" class="view">
+    <div class="bar">
+      <input id="path" placeholder="path to a match file or a folder of them" spellcheck="false">
+      <button id="add">add</button>
+      <button id="browse">browse</button>
+      <button id="runall" class="ghost">run everything missing</button>
+    </div>
+    <div id="browser" class="panel hidden"></div>
+    <div id="matches"></div>
+    <div id="jobs"></div>
+  </section>
+
+  <section id="view-players" class="view hidden">
+    <div class="bar"><input id="pfilter" placeholder="filter"><span class="hint" id="pcount"></span></div>
+    <div id="players" class="grid"></div>
+    <div id="player-detail"></div>
+  </section>
+
+  <section id="view-training" class="view hidden">
+    <div class="bar">
+      <select id="tplayer"></select>
+      <label>weeks <input id="tweeks" type="number" value="12" min="4" max="52"></label>
+      <button id="tgen">generate</button>
+    </div>
+    <div id="training"></div>
+  </section>
+
+  <section id="view-finance" class="view hidden">
+    <div class="bar" id="assumptions"></div>
+    <div id="finance"></div>
+  </section>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

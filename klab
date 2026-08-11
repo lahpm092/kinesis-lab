@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# klab - run the pipeline with whatever Python has the dependencies.
+# Override with KLAB_PYTHON=/path/to/python
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+py="${KLAB_PYTHON:-}"
+if [ -z "$py" ]; then
+  for cand in "$here/.venv/bin/python" "$here/../PerformanceLabVideo/.venv/bin/python" "$(command -v python3 || true)"; do
+    if [ -x "$cand" ] && "$cand" -c "import numpy" >/dev/null 2>&1; then py="$cand"; break; fi
+  done
+fi
+[ -n "$py" ] || { echo "no python with numpy found; set KLAB_PYTHON" >&2; exit 1; }
+cd "$here" && exec "$py" -m lab.cli "$@"

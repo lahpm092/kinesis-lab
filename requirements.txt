@@ -1,0 +1,8 @@
+# Local side. ffmpeg must be on PATH as well (brew install ffmpeg).
+numpy>=1.26
+scipy>=1.11
+# Only needed for the local `detect` segmentation tier and local pose:
+torch>=2.2
+torchvision>=0.17
+rtmlib>=0.0.13
+onnxruntime>=1.17

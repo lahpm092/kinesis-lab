@@ -1,0 +1,13 @@
+# Installed on the RTX box with: klab gpu install
+# The box is Windows, non-admin, no WSL. Everything here is a plain pip wheel.
+imageio-ffmpeg
+transformers>=4.57
+accelerate
+bitsandbytes
+pillow
+numpy
+onnxruntime-gpu
+rtmlib
+# SAM 3.1 is not on PyPI. Install it from the repo, and request the gated
+# weights on Hugging Face first:
+#   git clone https://github.com/facebookresearch/sam3.git && pip install -e ./sam3

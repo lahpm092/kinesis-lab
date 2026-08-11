@@ -104,7 +104,7 @@ def cmd_profiles(args) -> int:
         v = p["metrics"].get("v_max", {}).get("v")
         rows.append([p["id"][:26], (p["display"] or "")[:26], p.get("team") or "-",
                      p.get("number") if p.get("number") is not None else "-",
-                     f"{p['observed_minutes']:.0f}",
+                     f"{p['observed_minutes']:.1f}",
                      f"{v:.2f}" if v else "-",
                      p["confidence"]["level"]])
     _print(rows, ["id", "display", "team", "no", "min", "v_max", "conf"])

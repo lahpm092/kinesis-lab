@@ -52,16 +52,23 @@ Reply with JSON only: {"label": "<one label>", "confidence": <0.0-1.0>, "why": "
 
 
 def _pitch_fraction(frame: np.ndarray) -> float:
-    """Share of the frame that looks like grass, in HSV-free integer maths.
+    """Share of the frame that looks like grass.
 
-    Deliberately crude. It exists to answer "is there a pitch here at all",
-    which is enough to skip studio, graphics and crowd close-ups without paying
-    for a model call. Anything above the floor is passed to the model.
+    Chromaticity, not brightness: g / (r + g + b) against the 1/3 a neutral
+    surface gives. Grass under evening floodlights on a worn pitch can be very
+    dark and barely green - a night panorama in the test set reads a mean RGB of
+    37, 40, 36, where any absolute "green is 12 above red" test finds nothing at
+    all - but its green bias survives, because dividing out the brightness is
+    exactly what makes it survive.
+
+    Crude on purpose. It answers "is there a pitch here", which is enough to
+    skip studio, graphics and crowd close-ups without paying for a model call.
+    Anything above the floor goes to the model, and the floors themselves are
+    relative to the match's own distribution.
     """
-    f = frame[::4, ::4].astype(np.int16)
-    r, g, b = f[..., 0], f[..., 1], f[..., 2]
-    grass = (g > r + 12) & (g > b + 12) & (g > 45)
-    return float(grass.mean())
+    f = frame[::4, ::4].astype(np.float32)
+    total = f.sum(axis=-1) + 1.0
+    return float((f[..., 1] / total > 0.355).mean())
 
 
 def _windows(duration: float, window_s: float) -> list[tuple[float, float]]:
@@ -93,14 +100,36 @@ def _merge(kept: list[tuple[float, float]], *, pad: float, bridge: float,
     return [(a, b) for a, b in merged if b - a >= min_len]
 
 
+def pitch_floors(pitch: dict[int, float]) -> tuple[float, float]:
+    """Thresholds relative to this match's own pitch-fraction distribution.
+
+    An absolute green threshold does not survive contact with real footage: a
+    letterboxed panorama, an evening kickoff under floodlights and a worn late-
+    season pitch all read very differently. So the reference is the 90th
+    percentile of the match itself - whatever "clearly looking at the pitch"
+    looks like in this broadcast - and the floors are fractions of it.
+
+    Returns (drop_floor, keep_floor). The first is the cheap drop before a model
+    call; the second is the much less confident cut used when no model exists.
+    """
+    vals = sorted(pitch.values())
+    if not vals:
+        return 0.05, 0.25
+    p90 = vals[int(0.9 * (len(vals) - 1))]
+    return max(0.02, 0.15 * p90), max(0.05, 0.45 * p90)
+
+
 def _decide_with_model(src: Path, wins, pitch, workdir: Path, tiles_per_window: int,
                        on_progress) -> tuple[list[dict], int]:
     decisions: list[dict] = []
     prefiltered = 0
-    with remote.Session():  # holds the model resident for the whole scan
+    drop_floor, _ = pitch_floors(pitch)
+    # Warm up first: the model must be resident before the first window, not
+    # downloaded inside it.
+    with remote.Session(warm="vlm", model=CFG.models.vlm):
         for i, (a, b) in enumerate(wins):
             frac = pitch.get(i, 0.0)
-            if frac < 0.05:
+            if frac < drop_floor:
                 decisions.append({"i": i, "t0": round(a, 2), "t1": round(b, 2),
                                   "label": "graphic", "confidence": 0.5,
                                   "why": "no pitch in frame", "by": "prefilter",
@@ -136,13 +165,14 @@ def _decide_without_model(wins, pitch, on_progress) -> tuple[list[dict], int]:
     raised because there is no second opinion behind it."""
     decisions: list[dict] = []
     dropped = 0
+    _, keep_floor = pitch_floors(pitch)
     for i, (a, b) in enumerate(wins):
         frac = pitch.get(i, 0.0)
-        live = frac >= 0.25
+        live = frac >= keep_floor
         decisions.append({"i": i, "t0": round(a, 2), "t1": round(b, 2),
                           "label": "live_play" if live else "graphic",
                           "confidence": 0.3, "by": "prefilter",
-                          "why": f"pitch fraction {frac:.2f}",
+                          "why": f"pitch fraction {frac:.2f} against a floor of {keep_floor:.2f}",
                           "pitch_fraction": round(frac, 4)})
         if not live:
             dropped += 1

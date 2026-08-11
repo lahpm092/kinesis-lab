@@ -75,10 +75,16 @@ class Models:
     ``docs/MODELS.md`` carries the evidence behind each of these.
     """
 
-    # Long-video reasoning: relevance filter + player identification.
-    # MoE, ~3B active of 30B -> the only class of model that can read hours of
-    # footage in a working day on one card. Native timestamp grounding.
-    vlm: str = os.environ.get("KLAB_VLM", "Qwen/Qwen3-VL-30B-A3B-Instruct")
+    # The relevance filter and player identification.
+    #
+    # Default is the 8B: it is the model this box has been proven on, and the
+    # relevance call is a seven-way label on a four-frame contact sheet, which
+    # does not need a frontier model. Set KLAB_VLM to
+    # Qwen/Qwen3-VL-30B-A3B-Instruct for the harder job - reading a 20 px squad
+    # number off a broadcast crop - where the extra capacity earns its keep and
+    # the MoE's 3B active parameters keep the per-call cost close to the 8B's.
+    # docs/MODELS.md carries the comparison.
+    vlm: str = os.environ.get("KLAB_VLM", "Qwen/Qwen3-VL-8B-Instruct")
     vlm_load: str = os.environ.get("KLAB_VLM_LOAD", "4bit")  # 4bit | 8bit | bf16 | fp8
 
     # Promptable segmentation + multi-object tracking of players and the ball.

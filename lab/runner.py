@@ -139,7 +139,8 @@ def _call(name: str, mid: str, *, limit_s=None, on_progress=None, **kwargs):
         return mod.run(mid, limit_s=limit_s, on_progress=on_progress)
     if name == "segment":
         return mod.run(mid, limit_s=limit_s, on_progress=on_progress,
-                       tier=kwargs.get("tier"))
+                       tier=kwargs.get("tier"),
+                       width=kwargs.get("width") or 960)
     if name == "calibrate":
         return mod.run(mid, points=kwargs.get("points"))
     if name == "pose":

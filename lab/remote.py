@@ -192,6 +192,70 @@ def worker_alive(timeout: float = 3.0) -> dict | None:
         return None
 
 
+def local_worker_version() -> str:
+    import hashlib
+    src = WORKER_SRC / "worker.py"
+    return hashlib.sha256(src.read_bytes()).hexdigest()[:12] if src.exists() else "?"
+
+
+def stop_remote_worker() -> list[str]:
+    """Stop whatever holds the worker port on the box, over SSH.
+
+    This cannot go through the tunnel: when `klab gpu serve` starts there is no
+    tunnel yet, so a survivor from a previous session is invisible locally and
+    perfectly alive remotely. It keeps the port, the new worker fails to bind,
+    and the tunnel then forwards every request to the old code.
+
+    `netstat -ano` to find the owner and `Stop-Process` to end it - `taskkill`
+    answers "Acceso denegado" for this non-admin account even on its own
+    processes.
+    """
+    res = _ssh(f'netstat -ano | findstr LISTENING | findstr :{PORT}', timeout=40)
+    pids = {line.split()[-1] for line in res.stdout.splitlines()
+            if line.strip().split()[-1].isdigit()}
+    stopped = []
+    for pid in pids:
+        _ssh(f'powershell -NoProfile -Command "Stop-Process -Id {pid} -Force '
+             f'-ErrorAction SilentlyContinue"', timeout=40)
+        stopped.append(pid)
+    return stopped
+
+
+def shutdown_if_stale() -> str | None:
+    """Retire a worker running an older copy of worker.py.
+
+    Windows OpenSSH is supposed to kill the child when the session drops, and
+    usually does; when it does not, the survivor keeps port 8077 and the new
+    worker silently fails to bind. Every subsequent call then hits the old code
+    and fails with `unknown job kind`, which looks like a client bug and is not.
+    """
+    alive = worker_alive()
+    if not alive:
+        return None
+    running = alive.get("code_version")
+    if running == local_worker_version():
+        return None
+    try:
+        _request("/shutdown", {}, timeout=10)
+    except RemoteError:
+        pass  # a worker old enough to lack /shutdown; fall through to the kill
+    for _ in range(15):
+        if worker_alive(timeout=2.0) is None:
+            return running or "unknown"
+        time.sleep(1.0)
+    pid = alive.get("pid")
+    if pid:
+        # `taskkill` answers "Acceso denegado" for this non-admin account even on
+        # its own processes; PowerShell's Stop-Process does not.
+        _ssh(f'powershell -NoProfile -Command "Stop-Process -Id {pid} -Force '
+             f'-ErrorAction SilentlyContinue"', timeout=40)
+        for _ in range(10):
+            if worker_alive(timeout=2.0) is None:
+                break
+            time.sleep(1.0)
+    return running or "unknown"
+
+
 def job(kind: str, payload: dict, timeout: float = 3600.0) -> dict:
     """Run one job on the box and return its result."""
     body = dict(payload)
@@ -205,29 +269,61 @@ def encode_image(path: Path) -> str:
 
 # -------------------------------------------------------------- held session
 
+def warmup(kind: str = "vlm", *, model: str | None = None,
+           timeout: float = 5400.0) -> dict:
+    """Load a model before the work starts.
+
+    Deliberately separate from the jobs that use it. A first classification that
+    silently triggers a sixty-gigabyte download will exceed its own timeout,
+    die holding the Hugging Face cache lock, and then block every retry with a
+    stall that looks like a network problem and is not.
+    """
+    payload: dict[str, Any] = {"model_kind": kind}
+    if model:
+        payload["model"] = model
+    return job("load", payload, timeout=timeout)
+
+
+def cached(model: str | None = None) -> dict:
+    """Whether the box already holds these weights."""
+    return job("cached", {"model": model} if model else {}, timeout=60)
+
+
 class Session:
     """Context manager that keeps the worker up for the length of a pipeline
-    run, and leaves an already-running one alone."""
+    run, and leaves an already-running one alone.
 
-    def __init__(self, *, autostart: bool = True, boot_timeout: float = 240.0):
+    Pass warm="vlm" to guarantee the model is resident before the first job.
+    """
+
+    def __init__(self, *, autostart: bool = True, boot_timeout: float = 240.0,
+                 warm: str | None = None, model: str | None = None):
         self.autostart = autostart
         self.boot_timeout = boot_timeout
+        self.warm = warm
+        self.model = model
         self.proc: subprocess.Popen | None = None
         self.borrowed = False
+
+    def _warm(self) -> "Session":
+        if self.warm:
+            warmup(self.warm, model=self.model)
+        return self
 
     def __enter__(self) -> "Session":
         if worker_alive():
             self.borrowed = True
-            return self
+            return self._warm()
         if not self.autostart:
             raise RemoteUnavailable("no worker running; start `klab gpu serve`")
+        shutdown_if_stale()
         push_worker()
         self.proc = subprocess.Popen(serve_argv(), stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
         deadline = time.time() + self.boot_timeout
         while time.time() < deadline:
             if worker_alive():
-                return self
+                return self._warm()
             if self.proc.poll() is not None:
                 raise RemoteUnavailable(
                     "the SSH session to the GPU box exited before the worker came up"

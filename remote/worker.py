@@ -7,9 +7,10 @@ Models are loaded on first use and stay resident: loading a 30B VLM per call
 would cost more than the inference. Every capability degrades independently -
 if SAM is missing you can still run the relevance filter.
 
-  POST /health   -> what is loaded, what is available, memory
+  POST /health   -> what is loaded, what is available, memory, code version
   POST /job      -> {"kind": ..., ...}       one unit of work
   POST /unload   -> {"model": "vlm"|"sam"|"pose"|"all"}
+  POST /shutdown -> exit, so a newer copy of this file can take the port
 
 Run:  C:\\pytools\\tools\\python.exe worker.py --port 8077
 """
@@ -21,6 +22,7 @@ import ctypes
 import io
 import json
 import os
+import pathlib
 import sys
 import threading
 import time
@@ -30,6 +32,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+
+DEFAULT_VLM = "Qwen/Qwen3-VL-8B-Instruct"
 
 _LOCK = threading.Lock()
 _STATE = {"vlm": None, "sam": None, "pose": None}
@@ -216,8 +220,8 @@ def job_vlm_classify(req: dict) -> dict:
     from PIL import Image
     with _LOCK:
         if _STATE["vlm"] is None:
-            _STATE["vlm"] = load_vlm(req.get("model") or os.environ.get(
-                "KLAB_VLM", "Qwen/Qwen3-VL-30B-A3B-Instruct"),
+            _STATE["vlm"] = load_vlm(
+                req.get("model") or os.environ.get("KLAB_VLM", DEFAULT_VLM),
                 req.get("load") or os.environ.get("KLAB_VLM_LOAD", "4bit"))
         img = Image.open(io.BytesIO(base64.b64decode(req["image_b64"]))).convert("RGB")
         raw = vlm_generate([img], req["prompt"], int(req.get("max_new_tokens", 96)))
@@ -236,8 +240,8 @@ def job_vlm_ask(req: dict) -> dict:
             for b in req.get("images_b64", [])]
     with _LOCK:
         if _STATE["vlm"] is None:
-            _STATE["vlm"] = load_vlm(req.get("model") or os.environ.get(
-                "KLAB_VLM", "Qwen/Qwen3-VL-30B-A3B-Instruct"),
+            _STATE["vlm"] = load_vlm(
+                req.get("model") or os.environ.get("KLAB_VLM", DEFAULT_VLM),
                 req.get("load") or os.environ.get("KLAB_VLM_LOAD", "4bit"))
         raw = vlm_generate(imgs, req["prompt"], int(req.get("max_new_tokens", 256)))
     out = parse_json_reply(raw)
@@ -364,7 +368,49 @@ def job_pose(req: dict) -> dict:
     return {"fps": fps, "width": width, "poses": out, "n": len(out)}
 
 
+def job_load(req: dict) -> dict:
+    """Load a model up front, on a caller timeout that expects it.
+
+    Without this, the first classification of a scan is the call that downloads
+    sixty gigabytes of weights, and it dies on that job's timeout while holding
+    the cache lock - which then blocks every retry. Callers warm up first.
+    """
+    which = req.get("model_kind", "vlm")
+    t0 = time.time()
+    with _LOCK:
+        if which == "vlm" and _STATE["vlm"] is None:
+            _STATE["vlm"] = load_vlm(
+                req.get("model") or os.environ.get("KLAB_VLM", DEFAULT_VLM),
+                req.get("load") or os.environ.get("KLAB_VLM_LOAD", "4bit"))
+        elif which == "pose" and _STATE["pose"] is None:
+            _STATE["pose"] = load_pose(req.get("model", "rtmpose-x"))
+        elif which == "sam" and _STATE["sam"] is None:
+            _STATE["sam"] = load_sam(req.get("model") or os.environ.get(
+                "KLAB_SAM", "facebook/sam3.1"), req.get("variant", "multiplex"))
+    st = _STATE.get(which)
+    return {"loaded": which, "id": st.get("id") if isinstance(st, dict) else None,
+            "load_s": round(time.time() - t0, 1), "memory": {**vram_status(), **commit_status()}}
+
+
+def job_cached(req: dict) -> dict:
+    """Is this model already on this box's disk? Cheap, and it lets the caller
+    warn before committing to an hour of downloading."""
+    from huggingface_hub import scan_cache_dir  # type: ignore
+    wanted = req.get("model") or os.environ.get("KLAB_VLM", DEFAULT_VLM)
+    try:
+        cache = scan_cache_dir()
+    except Exception as exc:
+        return {"model": wanted, "cached": None, "error": str(exc)[:200]}
+    for repo in cache.repos:
+        if repo.repo_id == wanted:
+            return {"model": wanted, "cached": True,
+                    "size_gb": round(repo.size_on_disk / 2**30, 2)}
+    return {"model": wanted, "cached": False}
+
+
 JOBS = {
+    "load": job_load,
+    "cached": job_cached,
     "vlm_classify": job_vlm_classify,
     "vlm_ask": job_vlm_ask,
     "sam_track": job_sam_track,
@@ -372,10 +418,22 @@ JOBS = {
 }
 
 
+def code_version() -> str:
+    """Hash of this file. The client compares it with what it is about to push:
+    an old worker still holding the port is otherwise invisible, and every new
+    job it is sent fails with a confusing `unknown job kind`."""
+    import hashlib
+    try:
+        return hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()[:12]
+    except Exception:
+        return "?"
+
+
 def health() -> dict:
     return {
         "ok": True,
         "pid": os.getpid(),
+        "code_version": code_version(),
         "python": sys.version.split()[0],
         "loaded": {k: (v["id"] if isinstance(v, dict) and "id" in v else bool(v))
                    for k, v in _STATE.items()},
@@ -440,6 +498,9 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
                 self._send({"ok": True, "loaded": {k: bool(v) for k, v in _STATE.items()}})
+            elif route == "/shutdown":
+                self._send({"ok": True, "pid": os.getpid()})
+                threading.Timer(0.3, lambda: os._exit(0)).start()
             elif route == "/job":
                 kind = req.get("kind")
                 fn = JOBS.get(kind)

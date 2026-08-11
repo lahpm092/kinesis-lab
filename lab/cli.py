@@ -58,7 +58,7 @@ def cmd_run(args) -> int:
     for mid in targets:
         stages = args.stages.split(",") if args.stages else None
         entry = runner.run_match(mid, stages=stages, limit_s=args.limit,
-                                 background=True, tier=args.tier)
+                                 background=True, tier=args.tier, width=args.width)
         _follow(entry)
         if entry["state"] == "failed":
             print(f"\n{entry['error']}", file=sys.stderr)
@@ -181,6 +181,13 @@ def cmd_gpu(args) -> int:
         print("worker: " + (json.dumps(w["available"]) if w else "not running"))
         return 0 if st.get("reachable") else 1
     if args.action == "serve":
+        stale = remote.shutdown_if_stale()
+        if stale:
+            print(f"retired a worker running older code ({stale})")
+        stopped = remote.stop_remote_worker()
+        if stopped:
+            print(f"stopped process(es) still holding port {remote.PORT} "
+                  f"on the box: {', '.join(stopped)}")
         remote.push_worker()
         argv = remote.serve_argv()
         print("holding: " + " ".join(argv[-2:]))
@@ -255,6 +262,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--stages", help="comma separated subset, default: what is missing")
     p.add_argument("--limit", type=float, help="only process this many seconds")
     p.add_argument("--tier", choices=["sam", "detect"], help="segmentation tier")
+    p.add_argument("--width", type=int, default=960,
+                   help="analysis width in px; raise it for a wide panorama, "
+                        "where a downscale to 960 leaves players under 20 px")
     p.add_argument("--no-global", action="store_true", help="skip profiles/finance/training")
     p.add_argument("--trace", action="store_true")
     p.set_defaults(fn=cmd_run)

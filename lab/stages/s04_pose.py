@@ -121,7 +121,7 @@ def run(mid: str, *, max_windows: int | None = 400, on_progress=None) -> dict:
     if requests:
         if remote.worker_alive():
             backend = "remote"
-            with remote.Session():
+            with remote.Session(warm="pose", model=CFG.models.pose):
                 rv = remote.push_file(play, name=f"{mid}_play{play.suffix}")
                 chunk = 4000
                 for i in range(0, len(requests), chunk):

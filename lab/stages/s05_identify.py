@@ -18,6 +18,7 @@ into one profile, which is worse than a fragmented one.
 from __future__ import annotations
 
 import re
+import subprocess
 from collections import Counter
 from pathlib import Path
 
@@ -80,25 +81,18 @@ def _crop_montage(play: Path, crops: list[dict], scale: float, dest: Path) -> Pa
                 continue
         if not tiles:
             return None
+        if len(tiles) == 1:
+            tiles[0].replace(dest)
+            return dest
         cols = min(len(tiles), 3)
         rows = (len(tiles) + cols - 1) // cols
-        import subprocess
         argv = [CFG.ffmpeg, "-nostdin", "-v", "error", "-y"]
         for t in tiles:
             argv += ["-i", str(t)]
-        argv += ["-filter_complex",
-                 f"scale=192:-2,tile={cols}x{rows}:margin=4:padding=4:color=black",
+        argv += ["-filter_complex", f"tile={cols}x{rows}:margin=4:padding=4:color=black",
                  "-frames:v", "1", "-q:v", "3", str(dest)]
-        if len(tiles) > 1:
-            argv = [CFG.ffmpeg, "-nostdin", "-v", "error", "-y"]
-            for t in tiles:
-                argv += ["-i", str(t)]
-            argv += ["-filter_complex", f"tile={cols}x{rows}:margin=4:padding=4:color=black",
-                     "-frames:v", "1", "-q:v", "3", str(dest)]
         res = subprocess.run(argv, capture_output=True, text=True)
-        if res.returncode != 0:
-            return None
-        return dest
+        return dest if res.returncode == 0 else None
     finally:
         for f in sorted(tiles_dir.glob("*")):
             f.unlink(missing_ok=True)
@@ -135,7 +129,7 @@ def run(mid: str, *, roster: list[dict] | None = None, max_tracks: int | None = 
         return payload
 
     reads: list[dict] = []
-    with remote.Session():
+    with remote.Session(warm="vlm", model=CFG.models.vlm):
         for i, tr in enumerate(tracks):
             crops = _best_crops(tr)
             montage = workdir / f"t{tr['id']:05d}.jpg"
